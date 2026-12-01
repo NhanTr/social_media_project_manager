@@ -53,6 +53,13 @@ jobs:
         working-directory: loccoc_application
         run: flutter build apk --debug --dart-define=APP_ENV=dev
 
+      - name: Upload local QA APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: loccoc-android-qa-debug
+          path: loccoc_application/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+
       - name: Upload Flutter coverage
         if: always()
         uses: actions/upload-artifact@v4
@@ -63,7 +70,7 @@ jobs:
 
   backend-quality-gate:
     name: Backend Build & Unit Tests
-    timeout-minutes: 20
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -89,8 +96,19 @@ jobs:
           LOCCOC_MEDIA_STORAGE_IT: "true"
         run: mvn -B clean verify
 
-      - name: Verify full backend gateway and HTTPS sandbox journeys
-        run: python3 scripts/check_backend_closeout.py
+      - name: Set up Flutter for live client acceptance
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter test dependencies
+        working-directory: loccoc_application
+        run: flutter pub get
+
+      - name: Verify disposable backend and Flutter client journeys
+        run: python3 scripts/check_backend_closeout.py --with-flutter
 
       - name: Upload backend test reports
         if: always()

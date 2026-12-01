@@ -214,13 +214,15 @@ Publication retry contract (S2-02):
 | POST | `/api/v1/conversations/{friendId}` | User | — | `201`, mở/tạo conversation |
 | GET | `/api/v1/conversations/{id}/messages?cursor=&limit=50` | User | cursor | Page message |
 | POST | `/api/v1/messages` | User | `SendMessageRequest` | `201`, message |
-| POST | `/api/v1/conversations/{id}/read` | User | — | `{updated}` |
+| POST | `/api/v1/conversations/{id}/delivered` | Participant | — | `{updated}`, SENT → DELIVERED |
+| POST | `/api/v1/conversations/{id}/read` | Participant | — | `{updated}`, SENT/DELIVERED → READ |
 
 `SendMessageRequest`, dùng chung cho REST và STOMP:
 
 ```json
 {
   "conversationId": 10,
+  "clientMessageId": "7c8dea24-1871-4d96-8eb8-4bd96d9ec333",
   "messageType": "TEXT",
   "content": "Xin chào",
   "mediaUrl": null,
@@ -228,7 +230,8 @@ Publication retry contract (S2-02):
 }
 ```
 
-`messageType`: `TEXT`, `IMAGE`, `GIF`, `SYSTEM`.
+`messageType`: `TEXT`, `IMAGE`, `GIF`, `SYSTEM`. Giữ cùng `clientMessageId` khi gửi lại
+để nhận lại tin nhắn đã lưu. Gửi lại cùng ID không phát thêm thông báo.
 
 WebSocket:
 

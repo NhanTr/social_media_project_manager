@@ -70,6 +70,20 @@ class ContinuousIntegrationContractTests(unittest.TestCase):
         self.assertIn("mvn -B -DskipTests checkstyle:check", commands)
         self.assertIn("mvn -B clean verify", commands)
 
+    def test_backend_gate_executes_the_live_flutter_journey(self):
+        steps = self.workflow["jobs"]["backend-quality-gate"]["steps"]
+        flutter_setup = next(
+            (i for i, step in enumerate(steps)
+             if step.get("uses", "").startswith("subosito/flutter-action@")),
+            -1,
+        )
+        self.assertGreaterEqual(flutter_setup, 0)
+        journey = next(
+            i for i, step in enumerate(steps)
+            if "scripts/check_backend_closeout.py --with-flutter" in step.get("run", "")
+        )
+        self.assertLess(flutter_setup, journey)
+
     def test_blocks_high_or_critical_dependency_findings(self):
         trivy_steps = [
             step

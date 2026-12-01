@@ -11,6 +11,7 @@ x-service-defaults: &service-defaults
     INTERNAL_API_KEY: ${INTERNAL_API_KEY:-loccoc-local-internal-key}
     SPRING_PROFILES_ACTIVE: docker
     IDENTITY_SERVICE_URL: http://identity-service:8081
+    POST_SERVICE_URL: http://post-service:8083
     SUBSCRIPTION_SERVICE_URL: http://subscription-service:8088
     AI_SERVICE_URL: http://ai-service:8086
   depends_on:
@@ -29,7 +30,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -44,7 +45,7 @@ services:
     container_name: loccoc-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -64,8 +65,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
     healthcheck:

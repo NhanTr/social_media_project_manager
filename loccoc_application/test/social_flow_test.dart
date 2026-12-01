@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:loccoc_application/core/network/api_client.dart';
 import 'package:loccoc_application/core/storage/session_storage.dart';
 import 'package:loccoc_application/features/friends/friends_controller.dart';
+import 'package:loccoc_application/features/friends/screens/friends_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,6 +85,26 @@ void main() {
       expect(writes['/api/v1/blocks/3'], 2);
     },
   );
+  testWidgets('clear friend search has an accessible label', (tester) async {
+    final controller = FriendsController(
+      api: ApiClient(client: MockClient((_) async => http.Response('[]', 200))),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(home: FriendsScreen(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'An');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+
+    final clear = find.byTooltip('Xóa tìm kiếm');
+    expect(clear, findsOneWidget);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(find.text('An'), findsNothing);
+  });
+
   test('tokens use secure storage and logout removes session', () async {
     final storage = SessionStorage();
     await storage.saveSession(

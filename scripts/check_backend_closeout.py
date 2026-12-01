@@ -3,10 +3,8 @@
 Creates only uniquely named containers and temp files, never uses application volumes.
 No real payment/AI provider is contacted. Tokens/secrets are never printed.
 """
-import concurrent.futures
-import contextlib
+import argparse
 import datetime as dt
-import hashlib
 import hmac
 import http.client
 import http.server
@@ -39,7 +37,121 @@ def port():
         return sock.getsockname()[1]
 
 
-def main():
+
+def check_openapi(request, ports):
+    operations = {
+        "identity": [("post", "/api/v1/auth/phone/verify-otp"), ("post", "/api/v1/terms/accept")],
+        "social": [("post", "/api/v1/friend-requests"), ("post", "/api/v1/friend-requests/{id}/accept")],
+        "post": [("post", "/api/v1/media/uploads"), ("post", "/api/v1/posts"), ("get", "/api/v1/feed")],
+        "chat": [("post", "/api/v1/messages"), ("post", "/api/v1/conversations/{id}/delivered")],
+        "notification": [("get", "/api/v1/notifications"), ("post", "/api/v1/notifications/{id}/read")],
+        "subscription": [("get", "/api/v1/subscriptions/me"), ("post", "/api/v1/payments/webhook")],
+        "ai": [("post", "/api/v1/ai/generations")],
+        "moderation": [("post", "/api/v1/reports"), ("post", "/api/v1/admin/reports/{id}/resolve")],
+    }
+    for service, endpoints in operations.items():
+        spec, _ = request("/v3/api-docs", base=f"http://localhost:{ports[service]}")
+        for method, path in endpoints:
+            assert method in spec["paths"].get(path, {}), f"{service} OpenAPI is missing {method.upper()} {path}"
+
+
+def check_postgres_restore(container, report_id):
+    psql = ("docker", "exec", container, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1")
+    command("docker", "exec", container, "pg_dump", "-U", "postgres",
+            "-Fc", "-f", "/tmp/loccoc-acceptance.dump", "social_media_ai_db")
+    command(*psql, "-d", "postgres", "-c", "CREATE DATABASE acceptance_restore")
+    command("docker", "exec", container, "pg_restore", "-U", "postgres",
+            "--exit-on-error", "-d", "acceptance_restore", "/tmp/loccoc-acceptance.dump")
+    query = f"SELECT row_to_json(reports)::text FROM reports WHERE id={int(report_id)}"
+    original = command(*psql, "-At", "-d", "social_media_ai_db", "-c", query)
+    restored = command(*psql, "-At", "-d", "acceptance_restore", "-c", query)
+    assert original and original == restored, "Restored report did not match its source"
+
+def check_payment_webhook(request, token, secret):
+    checkout, _ = request(
+        "/api/v1/subscriptions/checkout",
+        {"tier": "PLUS", "clientRequestId": str(uuid.uuid4())},
+        token,
+    )
+    now = dt.datetime.now(dt.timezone.utc)
+    timestamp = int(now.timestamp())
+    event = {
+        "eventId": str(uuid.uuid4()),
+        "sessionId": checkout["sessionId"],
+        "type": "SUCCEEDED",
+        "occurredAt": now.isoformat(),
+        "periodEnd": (now + dt.timedelta(days=30)).isoformat(),
+    }
+    path = "/api/v1/payments/webhook"
+    request(path, event, expected=400)
+    before, _ = request("/api/v1/subscriptions/me", token=token)
+    assert before["tier"] == "FREE", before
+
+    body = json.dumps(event)
+    digest = hmac.digest(secret.encode(), f"{timestamp}.{body}".encode(), "sha256").hex()
+    headers = {"X-Payment-Signature": f"t={timestamp},v1={digest}"}
+    accepted, _ = request(path, event, headers=headers)
+    replayed, _ = request(path, event, headers=headers)
+    after, _ = request("/api/v1/subscriptions/me", token=token)
+    assert accepted["applied"] and not replayed["applied"], (accepted, replayed)
+    assert after["tier"] == "PLUS" and after["entitlements"]["aiGeneration"], after
+
+
+def check_chat_notification(request, sender, sender_id, receiver, receiver_id):
+    friend_request, _ = request(
+        "/api/v1/friend-requests", {"receiverId": receiver_id}, sender, expected=201
+    )
+    request(f"/api/v1/friend-requests/{friend_request['id']}/accept", token=receiver, method="POST")
+    conversation, _ = request(
+        f"/api/v1/conversations/{receiver_id}", token=sender, method="POST", expected=201
+    )
+    conversation_id = conversation["id"]
+    message_payload = {
+        "conversationId": conversation_id,
+        "messageType": "TEXT",
+        "content": "LocCoc acceptance message",
+        "clientMessageId": str(uuid.uuid4()),
+    }
+    message, _ = request("/api/v1/messages", message_payload, sender, expected=201)
+    replay, _ = request("/api/v1/messages", message_payload, sender, expected=201)
+    assert replay["id"] == message["id"] and message["status"] == "SENT", (replay, message)
+    history_path = f"/api/v1/conversations/{conversation_id}/messages"
+    history, _ = request(history_path, token=receiver)
+    assert [row["id"] for row in history["items"]] == [message["id"]], history
+
+    inbox, _ = request("/api/v1/notifications", token=receiver)
+    matching = [
+        row for row in inbox["items"]
+        if row["type"] == "CHAT_MESSAGE" and row["referenceId"] == message["id"]
+    ]
+    assert len(matching) == 1, inbox
+    notice = matching[0]
+    assert (notice["actorUserId"], notice["userId"], notice["read"]) == (
+        sender_id, receiver_id, False
+    ), notice
+    unread, _ = request("/api/v1/notifications/unread-count", token=receiver)
+    marked, _ = request(
+        f"/api/v1/notifications/{notice['id']}/read", token=receiver, method="POST"
+    )
+    assert marked["read"], marked
+    after_read, _ = request("/api/v1/notifications/unread-count", token=receiver)
+    assert after_read["count"] == unread["count"] - 1, after_read
+
+    conversation_path = f"/api/v1/conversations/{conversation_id}"
+    for action, status in (("delivered", "DELIVERED"), ("read", "READ")):
+        receipt, _ = request(f"{conversation_path}/{action}", token=receiver, method="POST")
+        assert receipt["updated"] == 1, receipt
+        history, _ = request(history_path, token=sender)
+        assert history["items"][0]["status"] == status, history
+    receipt, _ = request(f"{conversation_path}/delivered", token=receiver, method="POST")
+    assert receipt["updated"] == 0, receipt
+
+    request(f"/api/v1/blocks/{sender_id}", token=receiver, method="POST", expected=201)
+    message_payload["clientMessageId"] = str(uuid.uuid4())
+    request("/api/v1/messages", message_payload, sender, expected=403)
+
+
+def main(with_flutter=False):
     containers, processes, logs = [], [], []
     tls_server = None
     checks = []
@@ -75,13 +187,20 @@ def main():
             checks.append("empty PostgreSQL migration: " + ",".join(m.name.split("__")[0] for m in migrations))
             ports={name:port() for name in MODULES}
             tls_port=port()
-            common=dict(os.environ)
+            # Inherited Spring and JVM settings could bypass the disposable
+            # datasource or change which integrations the test runs.
+            common = {
+                name: os.environ[name]
+                for name in ("PATH", "JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
+                if name in os.environ
+            }
             common.update({"DB_URL":f"jdbc:postgresql://localhost:{pgport}/social_media_ai_db",
                 "JWT_SECRET":"acceptance-only-jwt-secret-key-at-least-32-bytes",
                 "INTERNAL_API_KEY":"acceptance-only-internal-key", "REDIS_HOST":"localhost", "REDIS_PORT":str(redisport),
                 "MINIO_URL":f"http://localhost:{minioport}","MINIO_PUBLIC_URL":f"http://localhost:{minioport}",
                 "MINIO_ACCESS_KEY":"closeout-test","MINIO_SECRET_KEY":"closeout-test-password",
                 "OTP_EXPOSE_CODE":"true","ADMIN_USERNAME":"acceptance-admin","ADMIN_PASSWORD":"acceptance-admin-password",
+                "PAYMENT_SANDBOX_ENABLED":"true",
                 "PAYMENT_WEBHOOK_SECRET":"acceptance-only-webhook-secret-at-least-32-bytes",
                 "SANDBOX_CHECKOUT_BASE_URL":f"https://localhost:{tls_port}/api/v1/payments/sandbox/checkouts"})
             for name, number in ports.items():
@@ -109,7 +228,7 @@ def main():
                     with urllib.request.urlopen(req,timeout=10,context=tls) as response:
                         status=response.status;body=response.read();response_headers=response.headers
                 except urllib.error.HTTPError as e:status=e.code;body=e.read();response_headers=e.headers
-                if status!=expected:raise AssertionError(f"{req.method} {path}: expected {expected}, got {status}: "+body.decode()[:500])
+                if status!=expected:raise AssertionError(f"{req.method} {path}: expected {expected}, got {status}")
                 try:result=json.loads(body)
                 except ValueError:result=body.decode()
                 return result,response_headers
@@ -125,6 +244,8 @@ def main():
                         if time.monotonic()>deadline:raise RuntimeError("Service health timed out: "+name)
                         time.sleep(.5)
             checks.append("all nine HTTP services healthy with Hibernate validate")
+            check_openapi(request, ports)
+            checks.append("published OpenAPI operations present across eight domain services")
             print("All services healthy; exercising gateway journeys", flush=True)
             # A local TLS ingress exposes the actual hosted sandbox over HTTPS.
             command("openssl","req","-x509","-newkey","rsa:2048","-nodes","-keyout",str(work/"key.pem"),"-out",str(work/"cert.pem"),"-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost")
@@ -154,6 +275,14 @@ def main():
                 refreshed,_=request("/api/v1/auth/refresh",{"refreshToken":auth["refreshToken"]})
                 return refreshed["accessToken"],auth["user"]["id"]
             alice,aid=login("+84901111001");bob,bid=login("+84901111002")
+            if with_flutter:
+                subprocess.run(
+                    ["flutter", "test", "--no-pub", "--reporter", "expanded",
+                     f"--dart-define=LOCCOC_ACCEPTANCE_GATEWAY={gateway}",
+                     "test/live_mvp_journey_test.dart"],
+                    cwd=ROOT / "loccoc_application", check=True, timeout=240,
+                )
+                checks.append("live Flutter controllers: OTP/terms → friend request → composer and lost-response retry → private feed with downloaded preview and pagination → block/unblock")
             free,headers=request("/api/v1/subscriptions/me",token=alice)
             assert free["tier"]=="FREE" and not free["entitlements"]["aiGeneration"] and headers["Cache-Control"]=="no-store"
             request("/api/v1/ai/generations",{"stylePrompt":"hello","generationType":"TEXT_TO_IMAGE"},alice,expected=403)
@@ -179,14 +308,23 @@ def main():
             request("/api/v1/ai/generations/"+str(ai["id"]),token=bob,expected=404)
             request("/api/v1/subscriptions/me/cancel",{"cancelAtPeriodEnd":True},alice)
             canceled,_=request("/api/v1/subscriptions/me",token=alice);assert canceled["cancelAtPeriodEnd"] and canceled["entitlements"]["aiGeneration"]
+            check_payment_webhook(request, bob, common["PAYMENT_WEBHOOK_SECRET"])
+            checks.append("public gateway webhook rejects missing signature, accepts signed event, and deduplicates replay")
+            check_chat_notification(request, alice, aid, bob, bid)
+            checks.append("two-user chat → replay deduplication → one inbox notification → delivered/read receipts → block")
             post,_=request("/api/v1/posts",{"mediaType":"IMAGE","mediaUrl":"https://example.test/acceptance.png","caption":"acceptance ordinary post"},alice,expected=201)
             report,_=request("/api/v1/reports",{"reportedPostId":post["id"],"reason":"acceptance report"},bob,expected=201)
             admin,_=request("/api/v1/admin/auth/login",{"username":"acceptance-admin","password":"acceptance-admin-password"})
             at=admin["accessToken"]
             request("/api/v1/admin/reports/queue",token=alice,expected=403)
+            queue, _ = request("/api/v1/admin/reports/queue?status=PENDING", token=at)
+            assert report["id"] in {row["id"] for row in queue["items"]}
             request(f"/api/v1/admin/reports/{report['id']}/resolve",{"action":"HIDE_POST","resolutionNote":"acceptance hide"},at)
             request(f"/api/v1/posts/{post['id']}",token=alice,expected=404)
-            audit,_=request(f"/api/v1/admin/reports/{report['id']}/audit",token=at);assert len(audit)>=2
+            audit, _ = request(f"/api/v1/admin/reports/{report['id']}/audit", token=at)
+            assert [(row["action"], row["outcome"]) for row in audit[:2]] == [
+                ("HIDE_POST", "REQUESTED"), ("HIDE_POST", "APPLIED"),
+            ]
             ban,_=request("/api/v1/reports",{"reportedUserId":aid,"reason":"acceptance ban"},bob,expected=201)
             request(f"/api/v1/admin/reports/{ban['id']}/resolve",{"action":"BAN_USER","resolutionNote":"acceptance ban"},at)
             request("/api/v1/subscriptions/me",token=alice,expected=403)
@@ -211,6 +349,8 @@ def main():
             tombstone=json.loads(account_rows().splitlines()[0])
             assert tombstone["username"].startswith("deleted-") and tombstone["phone_number"] is None
             checks.append("account retention dry-run leaves exact DB state; explicit isolated apply anonymizes after owner cleanup")
+            check_postgres_restore(pg, report["id"])
+            checks.append("PostgreSQL backup restored to a second disposable database with matching report")
             for name,log in logs:
                 log.flush();log.seek(0);text=log.read()
                 assert "Using generated security password" not in text, "Unused default security password must not be generated"
@@ -233,7 +373,10 @@ def main():
                 except subprocess.TimeoutExpired:process.kill();process.wait()
             for _,log in logs:log.close()
             for name in reversed(containers):
-                subprocess.run(["docker","rm","-f",name],capture_output=True)
+                subprocess.run(["docker","rm","-fv",name],capture_output=True)
 
 
-if __name__=="__main__":main()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--with-flutter", action="store_true", help="Exercise the Flutter client against the disposable gateway")
+    main(with_flutter=parser.parse_args().with_flutter)

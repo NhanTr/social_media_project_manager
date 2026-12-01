@@ -1,5 +1,6 @@
 package com.nhantr.chat_service.client;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -14,6 +15,7 @@ public class SocialClient {
         this.internalApiKey = null;
     }
 
+    @Autowired
     public SocialClient(
             @Value("${clients.social.base-url}") String baseUrl,
             @Value("${app.internal-api-key}") String internalApiKey
