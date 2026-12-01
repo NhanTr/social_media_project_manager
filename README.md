@@ -20,6 +20,9 @@ management, idempotency, observability và failure policy. Chi tiết ở
 
 ## Chạy local
 
+Xem [hướng dẫn vận hành demo và bàn giao](docs/loccoc-demo-handover.md)
+để chuẩn bị môi trường, demo hai tài khoản và kiểm thử khôi phục.
+
 ```sh
 cd backend
 mvn test
