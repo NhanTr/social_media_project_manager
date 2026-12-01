@@ -214,13 +214,15 @@ Publication retry contract (S2-02):
 | POST | `/api/v1/conversations/{friendId}` | User | — | `201`, mở/tạo conversation |
 | GET | `/api/v1/conversations/{id}/messages?cursor=&limit=50` | User | cursor | Page message |
 | POST | `/api/v1/messages` | User | `SendMessageRequest` | `201`, message |
-| POST | `/api/v1/conversations/{id}/read` | User | — | `{updated}` |
+| POST | `/api/v1/conversations/{id}/delivered` | Participant | — | `{updated}`, SENT → DELIVERED |
+| POST | `/api/v1/conversations/{id}/read` | Participant | — | `{updated}`, SENT/DELIVERED → READ |
 
 `SendMessageRequest`, dùng chung cho REST và STOMP:
 
 ```json
 {
   "conversationId": 10,
+  "clientMessageId": "7c8dea24-1871-4d96-8eb8-4bd96d9ec333",
   "messageType": "TEXT",
   "content": "Xin chào",
   "mediaUrl": null,
@@ -228,7 +230,8 @@ Publication retry contract (S2-02):
 }
 ```
 
-`messageType`: `TEXT`, `IMAGE`, `GIF`, `SYSTEM`.
+`messageType`: `TEXT`, `IMAGE`, `GIF`, `SYSTEM`. Giữ cùng `clientMessageId` khi gửi lại
+để nhận lại tin nhắn đã lưu. Gửi lại cùng ID không phát thêm thông báo.
 
 WebSocket:
 
@@ -257,6 +260,8 @@ WebSocket:
 `generationType`: `TEXT_TO_IMAGE`, `IMAGE_TO_IMAGE`, `FILTER_ENHANCE`.
 
 `status`: `PENDING`, `PROCESSING`, `SUCCESS`, `FAILED`.
+
+> S4 mobile subscription/checkout: [proposed contract](contracts/s4-mobile-subscription.md) and [draft OpenAPI](contracts/s4-mobile-subscription.yaml). These endpoints are not implemented in the fetched backend; LC-S4-01/02 must supply them before live acceptance. Existing AI APIs still require service-side subscription enforcement before paid rollout.
 
 ## 8. Moderation API
 
@@ -346,3 +351,8 @@ Caller nên gửi `Idempotency-Key` ổn định theo domain event để tránh 
 ## Rà soát S3-02 / S3-04 — 06/11/2026
 
 Xem [contract bàn giao](contracts/s3-mobile-api-contract.md) và [OpenAPI đích (draft)](contracts/s3-mobile.openapi.json) cho clientMessageId, receipt, unread count và typed notification target. Mốc dev là eefc3a5; chat b8e6cb4 và notification 0d17536 chưa merge. Các phần bổ sung đề xuất chưa có hiệu lực runtime. Giới hạn history trên nhánh chat là 100, notification là 50; không áp dụng mô tả “tối đa 50” chung ở trên cho mọi endpoint.
+
+
+## Backend closeout — 15 November 2026
+
+Subscription/payment is now implemented by `subscription-service` (:8088), routed through Gateway for `/api/v1/subscriptions/**`, `/api/v1/payments/**`, and `/api/v1/admin/subscriptions/**` (before the generic Admin route). It owns the V9 subscription/account/checkout/event/audit tables, accessed by other services only through authenticated internal REST. [Runtime contract](contracts/lc-s4-01-02-subscription-payment.md) supersedes older “not implemented” text. Payment is a hosted local sandbox only. AI generation reads a short-lived explicit server grant; production AI/payment adapters remain deferred. Moderation audit and security/retention updates are described in their closeout contracts.

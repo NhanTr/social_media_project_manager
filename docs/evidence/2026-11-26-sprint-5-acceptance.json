@@ -1,0 +1,55 @@
+{
+  "date": "2026-11-26",
+  "scope": "Local verification on macOS with disposable PostgreSQL, Redis and MinIO",
+  "cards": [
+    "LC-S5-02",
+    "LC-S5-04",
+    "LC-S1-04",
+    "LC-S2-01"
+  ],
+  "backend": {
+    "tests": 192,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "checkstyle": "PASS",
+    "localJava": 24
+  },
+  "flutter": {
+    "unitAndWidgetTestsPassed": 209,
+    "liveClientTestsPassed": 1,
+    "format": "PASS",
+    "analyze": "PASS"
+  },
+  "repositoryPolicyTestsPassed": 17,
+  "flyway": {
+    "applied": 12,
+    "validated": 12
+  },
+  "runtime": {
+    "status": "PASS",
+    "checks": [
+      "empty PostgreSQL migration: V1,V2,V3,V4,V5,V6,V7,V8,V9,V10,V11,V12",
+      "all nine HTTP services healthy with Hibernate validate",
+      "published OpenAPI operations present across eight domain services",
+      "live Flutter controllers: OTP/terms → friend request → composer and lost-response retry → private feed with pagination → block/unblock",
+      "FREE deny → HTTPS hosted sandbox → signed webhook → PLUS; checkout/form replay",
+      "public gateway webhook rejects missing signature, accepts signed event, and deduplicates replay",
+      "two-user chat → replay deduplication → one inbox notification → delivered/read receipts → block",
+      "AI worker/owner/cancel; ordinary post → report → hide/audit; ban blocks issued JWT at gateway+downstream; internal APIs isolated",
+      "account retention dry-run leaves exact DB state; explicit isolated apply anonymizes after owner cleanup",
+      "PostgreSQL backup restored to a second disposable database with matching report",
+      "sanitized request ID present across gateway/domain/internal logs; no generated fallback passwords"
+    ],
+    "provider": "local hosted sandbox; synthetic AI; no third-party provider"
+  },
+  "handover": {
+    "version": "2026.11.26.1",
+    "wordPagesReviewed": 2
+  },
+  "pending": [
+    "GitHub Actions run and PR review",
+    "Independent clean-machine setup and timed peer demo",
+    "Native device acceptance"
+  ]
+}

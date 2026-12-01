@@ -130,6 +130,7 @@ class _FriendsScreenState extends State<FriendsScreen>
                           suffixIcon: _searchController.text.isNotEmpty
                               ? IconButton(
                                   icon: const Icon(Icons.clear),
+                                  tooltip: 'Xóa tìm kiếm',
                                   onPressed: _clearSearch,
                                 )
                               : null,

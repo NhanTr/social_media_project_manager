@@ -2,6 +2,7 @@ package com.nhantr.chat_service.client;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -19,11 +20,12 @@ public class NotificationClient {
         this.internalApiKey = null;
     }
 
+    @Autowired
     public NotificationClient(
             @Value("${clients.notification.base-url}") String baseUrl,
             @Value("${app.internal-api-key}") String internalApiKey
     ) {
-        this.client = RestClient.builder().baseUrl(baseUrl).build();
+        this.client = com.nhantr.common.web.RequestTracing.restClientBuilder().baseUrl(baseUrl).build();
         this.internalApiKey = internalApiKey;
     }
 
@@ -35,7 +37,7 @@ public class NotificationClient {
                     .body(new Event(receiverId, senderId, messageId, null, body))
                     .retrieve().toBodilessEntity();
         } catch (RuntimeException exception) {
-            log.warn("Cannot create CHAT_MESSAGE notification: {}", exception.getMessage());
+            log.warn("event=chat_notification_transport status=unavailable");
         }
     }
 

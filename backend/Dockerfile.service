@@ -11,6 +11,7 @@ COPY notification-service/pom.xml notification-service/pom.xml
 COPY chat-service/pom.xml chat-service/pom.xml
 COPY ai-service/pom.xml ai-service/pom.xml
 COPY moderation-service/pom.xml moderation-service/pom.xml
+COPY subscription-service/pom.xml subscription-service/pom.xml
 COPY common-lib/src common-lib/src
 COPY ${SERVICE}/src ${SERVICE}/src
 RUN --mount=type=cache,target=/root/.m2 \

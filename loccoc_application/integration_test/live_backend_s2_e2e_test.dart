@@ -13,7 +13,6 @@ import 'package:loccoc_application/core/models/post_models.dart';
 import 'package:loccoc_application/core/network/api_client.dart';
 import 'package:loccoc_application/core/network/posts_api.dart';
 import 'package:loccoc_application/core/storage/post_local_store.dart';
-import 'package:loccoc_application/core/storage/session_storage.dart';
 import 'package:loccoc_application/features/auth/auth_controller.dart';
 import 'package:loccoc_application/features/composer/composer_adapters.dart';
 import 'package:loccoc_application/features/composer/composer_controller.dart';
@@ -27,84 +26,8 @@ import 'package:loccoc_application/features/feed/media_detail_screen.dart';
 import 'package:loccoc_application/features/friends/friends_controller.dart';
 import 'package:loccoc_application/features/shell/app_shell.dart';
 
-class _IsolatedSessionStorage extends SessionStorage {
-  String? _accessToken;
-  String? _refreshToken;
-  int? _userId;
-  String? _username;
-  String? _displayName;
-  bool _requiresTerms = false;
-
-  @override
-  Future<void> saveSession({
-    required String accessToken,
-    required String refreshToken,
-    required int userId,
-    required String username,
-    required String displayName,
-    required bool requiresTerms,
-  }) async {
-    _accessToken = accessToken;
-    _refreshToken = refreshToken;
-    _userId = userId;
-    _username = username;
-    _displayName = displayName;
-    _requiresTerms = requiresTerms;
-  }
-
-  @override
-  Future<void> updateTokens({
-    required String accessToken,
-    required String refreshToken,
-  }) async {
-    _accessToken = accessToken;
-    _refreshToken = refreshToken;
-  }
-
-  @override
-  Future<void> setTermsAccepted() async {
-    _requiresTerms = false;
-  }
-
-  @override
-  Future<String?> getAccessToken() async => _accessToken;
-
-  @override
-  Future<String?> getRefreshToken() async => _refreshToken;
-
-  @override
-  Future<int?> getUserId() async => _userId;
-
-  @override
-  Future<String?> getUsername() async => _username;
-
-  @override
-  Future<String?> getDisplayName() async => _displayName;
-
-  @override
-  Future<bool> getRequiresTerms() async => _requiresTerms;
-
-  @override
-  Future<void> clear() async {
-    _accessToken = null;
-    _refreshToken = null;
-    _userId = null;
-    _username = null;
-    _displayName = null;
-    _requiresTerms = false;
-  }
-}
-
-class _SyntheticLargePhotoPicker implements ComposerPhotoPicker {
-  _SyntheticLargePhotoPicker(this.bytes);
-  final Uint8List bytes;
-
-  @override
-  Future<Uint8List?> recover() async => null;
-
-  @override
-  Future<Uint8List?> pick({required bool camera}) async => bytes;
-}
+import '../test/support/isolated_session_storage.dart';
+import '../test/support/live_post_fixtures.dart';
 
 class _CachingRealPhotoProcessor implements PhotoProcessor {
   final LocalPhotoProcessor _delegate = const LocalPhotoProcessor();
@@ -155,38 +78,6 @@ class _SingleItemFeedApi extends PostsApi {
       super.feed(friendId: friendId, cursor: cursor, limit: 1);
 }
 
-/// Drops only the response after a real successful server commit. The replay
-/// must retain the exact upload, media and publication UUID from that request.
-class _LoseFirstPublishResponseApi extends PostsApi {
-  _LoseFirstPublishResponseApi(super.api);
-  PostModel? committed;
-
-  @override
-  Future<PostModel> publish({
-    required String clientRequestId,
-    required int uploadId,
-    required UploadedMedia media,
-    required String caption,
-    required String filterApplied,
-  }) async {
-    final result = await super.publish(
-      clientRequestId: clientRequestId,
-      uploadId: uploadId,
-      media: media,
-      caption: caption,
-      filterApplied: filterApplied,
-    );
-    if (committed == null) {
-      committed = result;
-      throw const PostApiException(
-        statusCode: 503,
-        message: 'Test: response lost after server commit',
-      );
-    }
-    return result;
-  }
-}
-
 Future<void> _pumpUntil(
   WidgetTester tester,
   bool Function() condition, {
@@ -223,7 +114,7 @@ Future<AuthController> _authenticateLiveAccount({
   required String phone,
   required String displayName,
 }) async {
-  final storage = _IsolatedSessionStorage();
+  final storage = IsolatedSessionStorage();
   final api = ApiClient(storage: storage);
   final auth = AuthController(api: api, storage: storage);
   final otpSent = await auth.requestPhoneOtp(phone);
@@ -412,7 +303,7 @@ void main() {
         );
         final offlineApi = PostsApi(
           ApiClient(
-            storage: _IsolatedSessionStorage(),
+            storage: IsolatedSessionStorage(),
             client: MockClient((_) async => http.Response('offline', 503)),
           ),
         );
@@ -485,7 +376,7 @@ void main() {
       final apiB = PostsApi(authB.apiClient);
       final apiC = PostsApi(authC.apiClient);
       final apiD = PostsApi(authD.apiClient);
-      final composerApi = _LoseFirstPublishResponseApi(authA.apiClient);
+      final composerApi = LoseFirstPublishResponseApi(authA.apiClient);
 
       // Stranger D (non-friend of B) and Friend C publish posts.
       final postD1 = await _publishDirectPost(
@@ -523,7 +414,7 @@ void main() {
         api: composerApi,
         accountId: userA.id,
         store: draftStoreA,
-        picker: _SyntheticLargePhotoPicker(oversizedBytes),
+        picker: SyntheticLargePhotoPicker(oversizedBytes),
         processor: realProcessor,
         upload: pausableUpload,
       );
@@ -562,7 +453,7 @@ void main() {
         api: composerApi,
         accountId: userA.id,
         store: draftStoreA,
-        picker: _SyntheticLargePhotoPicker(oversizedBytes),
+        picker: SyntheticLargePhotoPicker(oversizedBytes),
         processor: realProcessor,
         upload: pausableUpload,
       );
@@ -604,7 +495,7 @@ void main() {
         api: composerApi,
         accountId: userA.id,
         store: draftStoreA,
-        picker: _SyntheticLargePhotoPicker(oversizedBytes),
+        picker: SyntheticLargePhotoPicker(oversizedBytes),
         processor: realProcessor,
         upload: pausableUpload,
       );
@@ -794,7 +685,7 @@ void main() {
       // 4. Offline Cache Fallback (simulating airplane mode / disconnected network):
       final offlineApiB = PostsApi(
         ApiClient(
-          storage: _IsolatedSessionStorage(),
+          storage: IsolatedSessionStorage(),
           client: MockClient((_) async => http.Response('offline', 503)),
         ),
       );
